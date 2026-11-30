@@ -31,7 +31,7 @@ jobs:
           SHARED_TOKEN: ${{ secrets.SHARED_TOKEN }}
         run: |
           mkdir _site
-          rsync -a --exclude .git --exclude .github --exclude apps-script --exclude _site ./ _site/
+          rsync -a --exclude .git --exclude .github --exclude apps-script --exclude _site --exclude deploy.ps1 --exclude deploy.cmd ./ _site/
           node -e "const e=process.env; require('fs').writeFileSync('_site/js/secrets.js', 'window.APP_SECRETS = ' + JSON.stringify({googleApiKey: e.GOOGLE_API_KEY || '', driveRootFolderId: e.DRIVE_ROOT_FOLDER_ID || '', appsScriptUrl: e.APPS_SCRIPT_URL || '', sharedToken: e.SHARED_TOKEN || ''}) + ';\n')"
 
       - uses: actions/configure-pages@v5
