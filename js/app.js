@@ -29,7 +29,7 @@
         else n.setAttribute(k, v === true ? '' : v);
       }
     }
-    for (const c of kids.flat()) {
+    for (const c of kids.flat(Infinity)) {
       if (c == null || c === false) continue;
       n.append(c.nodeType ? c : String(c));
     }
