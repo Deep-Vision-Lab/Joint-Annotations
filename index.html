@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Joint Annotations</title>
+  <meta name="description" content="Video action annotation platform for student groups.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%236c8cff'/%3E%3Crect x='6' y='10' width='8' height='12' rx='2' fill='white'/%3E%3Crect x='16' y='10' width='10' height='5' rx='2' fill='white' opacity='.8'/%3E%3Crect x='16' y='17' width='6' height='5' rx='2' fill='white' opacity='.6'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#/" title="Back to groups">
+      <span class="brand-logo" aria-hidden="true"></span>
+      <span id="appTitle">Joint Annotations</span>
+    </a>
+    <nav class="crumbs" id="crumbs" aria-label="Breadcrumb"></nav>
+    <div class="top-right">
+      <span id="modeBadge" class="badge"></span>
+      <span id="saveState" class="save-state" aria-live="polite"></span>
+      <button id="annotatorBtn" class="chip" data-icon="user" title="Change annotator name"><span id="annotatorName">Set name</span></button>
+      <button id="helpBtn" class="icon-btn" data-icon="keyboard" title="Keyboard shortcuts &amp; help (?)"></button>
+    </div>
+  </header>
+
+  <main>
+    <!-- ============ GROUP PICKER ============ -->
+    <section id="viewGroups" class="view">
+      <div class="groups-wrap">
+        <div id="demoBanner" class="banner hidden"></div>
+        <div class="hero">
+          <div>
+            <h1>Choose your group</h1>
+            <p>Each folder holds the videos filmed by one group. Open your folder and annotate the videos one at a time.</p>
+          </div>
+          <input id="groupSearch" class="search" type="search" placeholder="Search groups…" autocomplete="off">
+        </div>
+        <div id="groupGrid" class="group-grid"></div>
+      </div>
+    </section>
+
+    <!-- ============ ANNOTATION WORKSPACE ============ -->
+    <section id="viewAnnotate" class="view workspace hidden">
+      <!-- Left: video list -->
+      <aside class="pane pane-videos">
+        <div class="pane-head">
+          <div class="pane-title">
+            <span class="folder-ico" data-icon="folder"></span>
+            <h2 id="groupName">Group</h2>
+          </div>
+          <div class="progress-line">
+            <div class="progress"><div class="progress-bar" id="groupProgressBar"></div></div>
+            <span id="groupProgressText" class="muted small">0 / 0</span>
+          </div>
+          <input id="videoSearch" class="search small" type="search" placeholder="Filter videos…" autocomplete="off">
+        </div>
+        <div id="videoList" class="video-list" role="list"></div>
+        <div class="pane-foot">
+          <button id="btnExport" class="btn btn-ghost" data-icon="download" title="Download this group's annotations as CSV">Export CSV</button>
+        </div>
+      </aside>
+
+      <!-- Center: player + timeline -->
+      <section class="pane pane-player">
+        <div class="title-bar">
+          <button id="btnPrevVideo" class="icon-btn" data-icon="prev" title="Previous video (Page Up)"></button>
+          <div class="video-title">
+            <div id="videoTitle" class="vt-name">—</div>
+            <div id="videoSub" class="vt-sub muted small"></div>
+          </div>
+          <span id="statusPill" class="status-pill not_started">Not started</span>
+          <button id="btnNextVideo" class="icon-btn" data-icon="next" title="Next video (Page Down)"></button>
+        </div>
+
+        <div class="video-wrap" id="videoWrap">
+          <video id="video" preload="auto" playsinline disablepictureinpicture></video>
+          <div id="videoOverlay" class="video-overlay hidden"></div>
+        </div>
+
+        <div class="transport">
+          <div class="tgroup">
+            <button id="btnBack1" class="icon-btn" data-icon="back1" title="Back 1 second (Shift + ←)"></button>
+            <button id="btnFrameBack" class="icon-btn" data-icon="frameBack" title="Previous frame (← or ,)"></button>
+            <button id="btnPlay" class="play-btn" title="Play / pause (Space)"></button>
+            <button id="btnFrameFwd" class="icon-btn" data-icon="frameFwd" title="Next frame (→ or .)"></button>
+            <button id="btnFwd1" class="icon-btn" data-icon="fwd1" title="Forward 1 second (Shift + →)"></button>
+          </div>
+          <div class="timecode">
+            <span id="tcCur" class="mono tc-cur">00:00.000</span>
+            <span class="sep">/</span>
+            <span id="tcDur" class="mono muted">00:00.000</span>
+            <span id="tcFrame" class="mono frame">frame 0</span>
+          </div>
+          <div class="spacer"></div>
+          <div class="tgroup">
+            <button id="btnLoop" class="icon-btn toggle" data-icon="loop" title="Loop when playing an action (L)"></button>
+            <button id="btnMute" class="icon-btn" title="Mute (M)"></button>
+            <label class="mini-select" title="Playback speed (− / =)"><span>Speed</span><select id="selSpeed"></select></label>
+            <label class="mini-select" title="Video frame rate used for frame-by-frame stepping"><span>FPS</span><select id="selFps"></select></label>
+          </div>
+        </div>
+
+        <div class="markbar">
+          <button id="btnMarkStart" class="mark-btn start" data-icon="markStart" title="Mark the start of an action at the current time (S or [)"><span>Mark start</span><kbd>S</kbd></button>
+          <div class="mark-hint" id="markHint"></div>
+          <button id="btnMarkEnd" class="mark-btn end" data-icon="markEnd" title="Mark the end of the selected action at the current time (E or ])"><span>Mark end</span><kbd>E</kbd></button>
+        </div>
+
+        <div class="timeline">
+          <div class="tl-toolbar">
+            <span class="muted small">Timeline</span>
+            <span class="muted small tl-hint">Click to seek · drag segment edges to adjust · Ctrl + scroll to zoom</span>
+            <div class="spacer"></div>
+            <button id="btnZoomOut" class="icon-btn sm" data-icon="zoomOut" title="Zoom out"></button>
+            <span id="zoomLabel" class="mono small zoom-label">100%</span>
+            <button id="btnZoomIn" class="icon-btn sm" data-icon="zoomIn" title="Zoom in"></button>
+            <button id="btnZoomFit" class="icon-btn sm" data-icon="fit" title="Fit whole video"></button>
+          </div>
+          <div class="tl-scroll" id="tlScroll">
+            <div class="tl-inner" id="tlInner">
+              <div class="tl-ruler" id="tlRuler"></div>
+              <div class="tl-track" id="tlTrack"></div>
+              <div class="tl-hover hidden" id="tlHover"><span></span></div>
+              <div class="tl-playhead" id="tlPlayhead"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right: actions -->
+      <aside class="pane pane-actions">
+        <div class="pane-head row">
+          <h2>Actions <span id="actionCount" class="count">0</span></h2>
+          <div class="spacer"></div>
+          <button id="btnUndo" class="icon-btn sm" data-icon="undo" title="Undo (Ctrl + Z)"></button>
+          <button id="btnRedo" class="icon-btn sm" data-icon="redo" title="Redo (Ctrl + Shift + Z)"></button>
+        </div>
+        <div id="loadBanner" class="load-banner hidden"></div>
+
+        <div id="editor" class="editor">
+          <div id="editorEmpty" class="editor-empty">
+            <p><b>No action selected</b></p>
+            <p class="muted">Play the video and press <kbd>S</kbd> when an action starts and <kbd>E</kbd> when it ends. Then fill in the details here.</p>
+          </div>
+          <form id="editorForm" class="editor-form hidden" autocomplete="off" onsubmit="return false">
+            <div class="editor-head">
+              <span class="color-dot" id="edColor"></span>
+              <h3 id="edTitle">Action</h3>
+              <span id="edDuration" class="muted small mono"></span>
+              <div class="spacer"></div>
+              <button type="button" class="icon-btn sm" id="edPlay" data-icon="playSeg" title="Play this action (P)"></button>
+              <button type="button" class="icon-btn sm danger" id="edDelete" data-icon="trash" title="Delete this action (Delete)"></button>
+            </div>
+
+            <div class="field">
+              <span class="f-label">Action <em>*</em></span>
+              <div class="combo"><input id="edAction" placeholder="e.g. Unscrew" spellcheck="false"></div>
+            </div>
+
+            <div class="field-row">
+              <div class="field">
+                <span class="f-label">Start <em>*</em></span>
+                <div class="time-field">
+                  <input id="edStart" class="mono" spellcheck="false" title="Format m:ss.mmm — press Enter to apply">
+                  <button type="button" data-nudge="start:-1" title="Start 1 frame earlier">−</button>
+                  <button type="button" data-nudge="start:1" title="Start 1 frame later">+</button>
+                  <button type="button" data-set="start" data-icon="crosshair" title="Set start to current video time"></button>
+                  <button type="button" data-goto="start" data-icon="goto" title="Jump video to start"></button>
+                </div>
+              </div>
+              <div class="field">
+                <span class="f-label">End <em>*</em></span>
+                <div class="time-field">
+                  <input id="edEnd" class="mono" spellcheck="false" title="Format m:ss.mmm — press Enter to apply">
+                  <button type="button" data-nudge="end:-1" title="End 1 frame earlier">−</button>
+                  <button type="button" data-nudge="end:1" title="End 1 frame later">+</button>
+                  <button type="button" data-set="end" data-icon="crosshair" title="Set end to current video time"></button>
+                  <button type="button" data-goto="end" data-icon="goto" title="Jump video to end"></button>
+                </div>
+              </div>
+            </div>
+
+            <div class="field">
+              <span class="f-label">Hands needed <em>*</em> <small class="muted">(keys 0 / 1 / 2)</small></span>
+              <div class="seg-ctl" id="edHands" role="radiogroup">
+                <button type="button" data-hands="0" role="radio"><b>0</b><small>No hands</small></button>
+                <button type="button" data-hands="1" role="radio"><b>1</b><small>One hand</small></button>
+                <button type="button" data-hands="2" role="radio"><b>2</b><small>Both hands</small></button>
+              </div>
+            </div>
+
+            <div class="field">
+              <span class="f-label">Tool used <em id="toolReq">*</em></span>
+              <div class="combo"><input id="edTool" placeholder="e.g. Phillips screwdriver" spellcheck="false"></div>
+            </div>
+
+            <div class="field">
+              <span class="f-label">Device component <em id="compReq">*</em></span>
+              <div class="combo"><input id="edComponent" placeholder="e.g. Back cover" spellcheck="false"></div>
+            </div>
+
+            <div class="field" id="notesField">
+              <span class="f-label">Notes <small class="muted">(optional)</small></span>
+              <textarea id="edNotes" rows="2" placeholder="Anything unusual about this action…"></textarea>
+            </div>
+          </form>
+        </div>
+
+        <div class="act-list-head muted small">
+          <span>All actions in this video</span>
+          <span id="overlapNote" class="warn-text"></span>
+        </div>
+        <div id="actionList" class="act-list"></div>
+
+        <div class="pane-foot actions-foot">
+          <button id="btnSave" class="btn" data-icon="save" title="Save now (Ctrl + S)">Save</button>
+          <button id="btnComplete" class="btn btn-primary" data-icon="check" title="Validate and mark this video as complete">Mark video complete</button>
+        </div>
+      </aside>
+    </section>
+  </main>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+  <div id="modalRoot"></div>
+
+  <script src="js/secrets.js"></script>
+  <script src="js/config.js"></script>
+  <script src="js/api.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
