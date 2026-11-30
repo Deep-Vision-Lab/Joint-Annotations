@@ -21,7 +21,7 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Build site with secrets
         env:
@@ -34,9 +34,9 @@ jobs:
           rsync -a --exclude .git --exclude .github --exclude apps-script --exclude _site ./ _site/
           node -e "const e=process.env; require('fs').writeFileSync('_site/js/secrets.js', 'window.APP_SECRETS = ' + JSON.stringify({googleApiKey: e.GOOGLE_API_KEY || '', driveRootFolderId: e.DRIVE_ROOT_FOLDER_ID || '', appsScriptUrl: e.APPS_SCRIPT_URL || '', sharedToken: e.SHARED_TOKEN || ''}) + ';\n')"
 
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: _site
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
