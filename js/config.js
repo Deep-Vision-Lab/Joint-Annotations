@@ -35,8 +35,10 @@ window.APP_CONFIG = {
   appsScriptUrl: '',   // set in js/secrets.js (git-ignored) or GitHub secrets
   // Optional shared secret. Must match SHARED_TOKEN in apps-script/Code.gs.
   sharedToken: '',   // set in js/secrets.js (git-ignored) or GitHub secrets
-  // SHA-256 of 'joint-annotations-review:' + teacher code. Built from the GitHub secret REVIEW_CODE on deploy.
-  reviewCodeHash: '',
+  // Teacher code for review mode (#/review). Only its fingerprint is stored here:
+  // sha256('joint-annotations-review:' + code). The code itself is never in the repo.
+  // To change the code, replace this hash (an optional GitHub secret REVIEW_CODE overrides it).
+  reviewCodeHash: '7e0c9a33245959e767a2e85d4232f425d08af74c6afd5fce729a147a38f174ab',
 
   // ---------------------------------------------------------------
   // ANNOTATION BEHAVIOUR
@@ -79,4 +81,5 @@ window.APP_CONFIG = {
 
 // Private values (API key, folder ID, Apps Script URL) come from js/secrets.js,
 // which is git-ignored locally and generated from GitHub secrets on deploy.
-Object.assign(window.APP_CONFIG, window.APP_SECRETS || {});
+// Empty values are skipped, so a missing secret never wipes a value set above.
+Object.entries(window.APP_SECRETS || {}).forEach(([k, v]) => { if (v !== '' && v != null) window.APP_CONFIG[k] = v; });
