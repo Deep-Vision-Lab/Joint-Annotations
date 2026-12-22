@@ -29,10 +29,12 @@ jobs:
           DRIVE_ROOT_FOLDER_ID: ${{ secrets.DRIVE_ROOT_FOLDER_ID }}
           APPS_SCRIPT_URL: ${{ secrets.APPS_SCRIPT_URL }}
           SHARED_TOKEN: ${{ secrets.SHARED_TOKEN }}
+          REVIEW_CODE: ${{ secrets.REVIEW_CODE }}
         run: |
           mkdir _site
           rsync -a --exclude .git --exclude .github --exclude apps-script --exclude _site ./ _site/
-          node -e "const e=process.env; require('fs').writeFileSync('_site/js/secrets.js', 'window.APP_SECRETS = ' + JSON.stringify({googleApiKey: e.GOOGLE_API_KEY || '', driveRootFolderId: e.DRIVE_ROOT_FOLDER_ID || '', appsScriptUrl: e.APPS_SCRIPT_URL || '', sharedToken: e.SHARED_TOKEN || ''}) + ';\n')"
+          # The teacher code itself is never published, only its SHA-256 hash.
+          node -e "const e=process.env, c=require('crypto'); const h=e.REVIEW_CODE ? c.createHash('sha256').update('joint-annotations-review:' + e.REVIEW_CODE.trim()).digest('hex') : ''; require('fs').writeFileSync('_site/js/secrets.js', 'window.APP_SECRETS = ' + JSON.stringify({googleApiKey: e.GOOGLE_API_KEY || '', driveRootFolderId: e.DRIVE_ROOT_FOLDER_ID || '', appsScriptUrl: e.APPS_SCRIPT_URL || '', sharedToken: e.SHARED_TOKEN || '', reviewCodeHash: h}) + ';\n')"
 
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5

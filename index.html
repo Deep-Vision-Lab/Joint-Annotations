@@ -16,6 +16,7 @@
     </a>
     <nav class="crumbs" id="crumbs" aria-label="Breadcrumb"></nav>
     <div class="top-right">
+      <span id="reviewBadge" class="badge review hidden" title="Teacher review. Nothing changes unless you press Edit."></span>
       <span id="modeBadge" class="badge"></span>
       <span id="saveState" class="save-state" aria-live="polite"></span>
       <button id="annotatorBtn" class="chip" data-icon="user" title="Change annotator name"><span id="annotatorName">Set name</span></button>
@@ -36,6 +37,31 @@
           <input id="groupSearch" class="search" type="search" placeholder="Search groups…" autocomplete="off">
         </div>
         <div id="groupGrid" class="group-grid"></div>
+        <p class="teacher-link"><a href="#/review">Teachers: review annotations &amp; overview →</a></p>
+      </div>
+    </section>
+
+    <!-- ============ TEACHER OVERVIEW ============ -->
+    <section id="viewOverview" class="view hidden">
+      <div class="groups-wrap">
+        <div class="hero">
+          <div>
+            <h1>Annotation overview</h1>
+            <p>Every group and video, who annotated it and how far they are. Click a video to see its annotations on the video. Nothing changes unless you press <b>Edit</b>.</p>
+          </div>
+          <div class="row gap">
+            <a class="btn btn-ghost" href="#/">Student view</a>
+            <button id="ovLock" class="btn btn-ghost" type="button" title="Forget the teacher code on this computer">Lock</button>
+          </div>
+        </div>
+        <div id="ovStats" class="ov-stats"></div>
+        <div class="ov-toolbar">
+          <input id="ovSearch" class="search" type="search" placeholder="Search groups, videos or annotators…" autocomplete="off">
+          <div id="ovFilter" class="seg-filter" role="group" aria-label="Filter by status"></div>
+          <div class="spacer"></div>
+          <button id="ovRefresh" class="btn btn-ghost" type="button">Refresh</button>
+        </div>
+        <div id="ovBody"></div>
       </div>
     </section>
 
@@ -75,6 +101,7 @@
         <div class="video-wrap" id="videoWrap">
           <video id="video" preload="auto" playsinline disablepictureinpicture></video>
           <div id="videoOverlay" class="video-overlay hidden"></div>
+          <div id="nowLabel" class="now-label hidden"></div>
         </div>
 
         <div class="transport">
@@ -137,7 +164,13 @@
         </div>
         <div id="loadBanner" class="load-banner hidden"></div>
 
+        <div id="editBanner" class="edit-banner hidden">
+          <span id="editBannerText"></span>
+          <button id="btnDoneEdit" class="btn sm" type="button">Done editing</button>
+        </div>
+
         <div id="editor" class="editor">
+          <div id="reviewPanel" class="review-panel"></div>
           <div id="editorEmpty" class="editor-empty">
             <p><b>No action selected</b></p>
             <p class="muted">Play the video and press <kbd>S</kbd> when an action starts and <kbd>E</kbd> when it ends. Then fill in the details here.</p>

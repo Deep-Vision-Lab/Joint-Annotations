@@ -3,5 +3,7 @@ window.APP_SECRETS = {
   googleApiKey: '',
   driveRootFolderId: '',
   appsScriptUrl: '',
-  sharedToken: ''
+  sharedToken: '',
+  // sha256('joint-annotations-review:' + teacher code), hex. On GitHub, set the REVIEW_CODE secret instead.
+  reviewCodeHash: ''
 };

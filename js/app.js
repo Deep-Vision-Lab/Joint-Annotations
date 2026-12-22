@@ -113,6 +113,7 @@
     goto: svg('<line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>'),
     playSeg: svg('<path d="M6 4H3v16h3M18 4h3v16h-3"/><polygon points="9 8 16 12 9 16" fill="currentColor"/>'),
     video: svg('<rect x="2" y="5" width="14" height="14" rx="2"/><polygon points="22 7 16 12 22 17 22 7"/>'),
+    pencil: svg('<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>'),
     alert: svg('<path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>')
   };
   function applyIcons(root = document) {
@@ -127,6 +128,11 @@
    *  State
    * ------------------------------------------------------------------ */
   const S = {
+    review: false,          // teacher review mode (#/review)
+    editing: false,         // teacher pressed Edit on the current video
+    curId: undefined,       // action under the playhead (review mode)
+    videoLists: {},
+    ovCollapsed: new Set(),
     annotator: LS.get('ja:annotator', ''),
     groups: null,
     videoCache: {},
@@ -211,7 +217,12 @@
       const footer = el('div', { class: 'modal-foot' },
         actions.map(a => el('button', {
           class: `btn ${a.kind || ''}`, text: a.label, type: a.submit ? 'submit' : 'button',
-          onclick: a.submit ? null : () => { const v = a.value !== undefined ? a.value : (a.fn ? a.fn() : null); if (v !== false) close(v); }
+          onclick: a.submit ? null : () => {
+            // a fixed value (e.g. Cancel = false) always closes; fn() returning false keeps the dialog open
+            if (a.value !== undefined) return close(a.value);
+            const v = a.fn ? a.fn() : null;
+            if (v !== false) close(v);
+          }
         })));
       const form = el('form', {
         class: `modal ${wide ? 'wide' : ''}`, role: 'dialog', 'aria-modal': 'true',
@@ -486,6 +497,7 @@
     S.redo = [];
   }
   function commit(fn, opts = {}) {
+    if (ro()) return;
     const snap = snapshot();
     fn();
     if (snapshot() === snap) { renderAll(); return; }
@@ -495,6 +507,7 @@
     if (opts.after) opts.after();
   }
   function undo() {
+    if (ro()) return;
     if (!S.undo.length) return toast('Nothing to undo.');
     S.redo.push(snapshot());
     restore(S.undo.pop());
@@ -502,6 +515,7 @@
     renderAll();
   }
   function redo() {
+    if (ro()) return;
     if (!S.redo.length) return toast('Nothing to redo.');
     S.undo.push(snapshot());
     restore(S.redo.pop());
@@ -510,7 +524,7 @@
   }
 
   function markDirty(touchStatus = true) {
-    if (!S.video) return;
+    if (!S.video || ro()) return;
     S.rev++;
     S.dirty = true;
     if (touchStatus) {
@@ -576,7 +590,7 @@
    *  Marking
    * ------------------------------------------------------------------ */
   function markStart() {
-    if (!S.video || !video.currentSrc) return;
+    if (!S.video || !video.currentSrc || ro()) return;
     if (S.loadFailed) return toast('Saved annotations could not be loaded yet — retry first.', 'warn');
     const t = now();
     const sel = selected();
@@ -595,7 +609,7 @@
     flash('#btnMarkStart');
   }
   function markEnd() {
-    if (!S.video || !video.currentSrc) return;
+    if (!S.video || !video.currentSrc || ro()) return;
     let sel = selected();
     if (!sel || sel.end != null) {
       const open = S.actions.find(a => a.end == null);
@@ -645,6 +659,7 @@
     select(s[i].uid, { seek: true });
   }
   function deleteSelected() {
+    if (ro()) return;
     const a = selected();
     if (!a) return;
     const n = indexOf(a.uid) + 1;
@@ -689,7 +704,7 @@
   function buildPayload() {
     const v = S.video;
     return {
-      annotator: S.annotator,
+      annotator: S.review ? editedAnnotator() : S.annotator,
       status: S.status,
       video: {
         id: v.id,
@@ -720,7 +735,7 @@
     };
   }
   function saveNow(opts = {}) {
-    if (!S.video || S.loading) return Promise.resolve(false);
+    if (!S.video || S.loading || ro()) return Promise.resolve(false);
     if (S.loadFailed) {
       if (!opts.quiet) toast('Cannot save: the existing annotations for this video were not loaded. Use "Retry" first. Your work is kept in this browser.', 'error');
       return Promise.resolve(false);
@@ -777,7 +792,8 @@
     try { remote = await API.store.load(v); } catch (e) { failed = e; }
     if (S.openToken !== token) return;
     S.loading = false;
-    const draft = LS.get(draftKey(v.id), null);
+    S.curId = undefined;
+    const draft = S.review ? null : LS.get(draftKey(v.id), null);
     if (failed) {
       S.loadFailed = true;
       const b = $('#loadBanner');
@@ -819,7 +835,7 @@
   }
 
   async function markComplete() {
-    if (!S.video) return;
+    if (!S.video || ro()) return;
     if (S.status === 'complete') {
       S.status = 'in_progress';
       markDirty(false);
@@ -930,7 +946,7 @@
     s.forEach((a, i) => {
       const iss = issuesFor(a);
       const card = el('div', {
-        class: `act${a.uid === S.selectedId ? ' selected' : ''}${iss.length ? ' invalid' : ''}${ov.has(a.uid) ? ' overlap' : ''}`,
+        class: `act${a.uid === S.selectedId ? ' selected' : ''}${a.uid === S.curId ? ' current' : ''}${iss.length ? ' invalid' : ''}${ov.has(a.uid) ? ' overlap' : ''}`,
         tabindex: '-1',
         dataset: { uid: a.uid },
         onclick: () => { if (isDoubleClick(a.uid)) playSegment(a.uid); else select(a.uid, { seek: true }); }
@@ -945,7 +961,8 @@
             a.hands != null ? el('span', { class: 'tag hands', text: `✋ ${handsLabel(a.hands)}` }) : null,
             a.tool ? el('span', { class: 'tag', text: `🔧 ${a.tool}` }) : null,
             a.component ? el('span', { class: 'tag', text: `⚙ ${a.component}` }) : null,
-            a.end != null ? el('span', { class: 'tag dim mono', text: fmtDur(a.end - a.start) }) : null),
+            a.end != null ? el('span', { class: 'tag dim mono', text: fmtDur(a.end - a.start) }) : null,
+            a.notes ? el('span', { class: 'tag dim', text: '📝 note', title: a.notes }) : null),
           iss.length ? el('div', { class: 'act-issues', text: `Missing: ${iss.join(', ')}` }) : null,
           ov.has(a.uid) && !iss.length ? el('div', { class: 'act-warn', text: 'Overlaps another action' }) : null));
       list.append(card);
@@ -956,6 +973,7 @@
 
   let combos = {};
   function renderEditor() {
+    if (ro()) { renderReview(); return; }
     const a = selected();
     const form = $('#editorForm');
     $('#editorEmpty').classList.toggle('hidden', !!a);
@@ -1072,7 +1090,7 @@
       const w = Math.max(3, tX(end) - left);
       const iss = issuesFor(a);
       const seg = el('div', {
-        class: `seg${a.uid === S.selectedId ? ' selected' : ''}${a.end == null ? ' open' : ''}${iss.length ? ' invalid' : ''}`,
+        class: `seg${a.uid === S.selectedId ? ' selected' : ''}${a.uid === S.curId ? ' current' : ''}${a.end == null ? ' open' : ''}${iss.length ? ' invalid' : ''}`,
         style: `left:${left}px;width:${w}px;top:${4 + laneOf[a.uid] * LANE_H}px;--c:${colorFor(a.action)}`,
         dataset: { uid: a.uid },
         title: `#${i + 1} ${a.action || 'Untitled'}\n${fmtTime(a.start)} → ${a.end != null ? fmtTime(a.end) : '…'}`
@@ -1183,7 +1201,7 @@
       if (e.button !== 0) return;
       const h = e.target.closest('.seg-h');
       const seg = e.target.closest('.seg');
-      if (h && seg) return startEdgeDrag(e, seg.dataset.uid, h.dataset.edge, seg);
+      if (h && seg && !ro()) return startEdgeDrag(e, seg.dataset.uid, h.dataset.edge, seg);
       if (seg) {
         e.preventDefault();
         if (isDoubleClick('tl:' + seg.dataset.uid)) return playSegment(seg.dataset.uid);
@@ -1232,6 +1250,7 @@
       }
     }
     updatePlayhead(false);
+    if (ro() && !S.loading) followPlayhead(t);
   }
 
   /* ------------------------------------------------------------------
@@ -1285,7 +1304,11 @@
 
   async function getVideos(g) {
     if (!S.videoCache[g.id]) S.videoCache[g.id] = API.source.listVideos(g);
-    try { return await S.videoCache[g.id]; } catch (e) { delete S.videoCache[g.id]; throw e; }
+    try {
+      const list = await S.videoCache[g.id];
+      S.videoLists[g.id] = list;
+      return list;
+    } catch (e) { delete S.videoCache[g.id]; throw e; }
   }
   async function loadStatuses() {
     try { Object.assign(S.statuses, await API.store.statuses()); } catch (e) { console.warn('statuses', e); }
@@ -1298,9 +1321,9 @@
   function renderCrumbs() {
     const c = $('#crumbs');
     c.innerHTML = '';
-    c.append(el('a', { href: '#/', text: 'Groups' }));
+    c.append(el('a', { href: homeHref(), text: S.review ? 'Overview' : 'Groups' }));
     if (S.group) {
-      c.append(el('span', { class: 'crumb-sep', text: '›' }), el('a', { href: `#/g/${encodeURIComponent(S.group.id)}`, text: S.group.name }));
+      c.append(el('span', { class: 'crumb-sep', text: '›' }), el('a', { href: groupHref(S.group.id), text: S.group.name }));
     }
     if (S.group && S.video) c.append(el('span', { class: 'crumb-sep', text: '›' }), el('span', { class: 'crumb-cur', text: S.video.name }));
   }
@@ -1308,6 +1331,7 @@
   function switchView(name) {
     $('#viewGroups').classList.toggle('hidden', name !== 'groups');
     $('#viewAnnotate').classList.toggle('hidden', name !== 'annotate');
+    $('#viewOverview').classList.toggle('hidden', name !== 'overview');
     document.body.dataset.view = name;
   }
 
@@ -1358,7 +1382,7 @@
     if (!groups.length) { grid.append(el('div', { class: 'empty-state', text: 'No groups match your search.' })); return; }
     groups.forEach(g => {
       const cache = S.videoCache[g.id];
-      const card = el('a', { class: 'group-card', href: `#/g/${encodeURIComponent(g.id)}` },
+      const card = el('a', { class: 'group-card', href: groupHref(g.id) },
         el('div', { class: 'gc-icon', html: ICON.folder }),
         el('div', { class: 'gc-name', text: g.name }),
         el('div', { class: 'gc-meta muted small', text: 'Counting videos…' }),
@@ -1381,11 +1405,11 @@
     let groups;
     try { groups = await ensureGroups(); } catch (e) {
       toast('Could not load groups: ' + e.message, 'error');
-      location.hash = '#/';
+      location.hash = homeHref();
       return;
     }
     const g = groups.find(x => x.id === groupId);
-    if (!g) { toast('That group folder was not found.', 'error'); location.hash = '#/'; return; }
+    if (!g) { toast('That group folder was not found.', 'error'); location.hash = homeHref(); return; }
     if (!S.group || S.group.id !== g.id) {
       if (S.dirty) await saveNow({ quiet: true });
       S.group = g;
@@ -1409,12 +1433,16 @@
     }
     if (!S.videos.length) { clearPlayer('This folder has no videos yet.'); return; }
     const v = S.videos.find(x => x.id === videoId) ||
-      S.videos.find(x => (S.statuses[x.id] || {}).status !== 'complete') || S.videos[0];
+      (S.review
+        ? S.videos.find(x => (S.statuses[x.id] || {}).count)
+        : S.videos.find(x => (S.statuses[x.id] || {}).status !== 'complete')) || S.videos[0];
     openVideo(v);
   }
 
   function clearPlayer(msg) {
     S.video = null;
+    S.curId = undefined;
+    renderNowLabel(null);
     video.removeAttribute('src');
     video.load();
     $('#videoTitle').textContent = '—';
@@ -1427,7 +1455,7 @@
 
   function goVideo(id) {
     if (!S.group) return;
-    location.hash = `#/g/${encodeURIComponent(S.group.id)}/v/${encodeURIComponent(id)}`;
+    location.hash = videoHref(S.group.id, id);
   }
   function goRelativeVideo(dir) {
     if (!S.video) return;
@@ -1452,7 +1480,11 @@
     S.duration = v.duration || 0;
     S.remoteMeta = null;
     S.editorFor = null;
-    history.replaceState(null, '', `#/g/${encodeURIComponent(S.group.id)}/v/${encodeURIComponent(v.id)}`);
+    S.editing = false;
+    S.curId = undefined;
+    applyModeClasses();
+    renderNowLabel(null);
+    history.replaceState(null, '', videoHref(S.group.id, v.id));
     document.title = `${v.name} · ${C.title || 'Joint Annotations'}`;
     $('#videoTitle').textContent = v.name;
     const i = S.videos.findIndex(x => x.id === v.id);
@@ -1482,21 +1514,63 @@
     o.append(content);
     o.classList.remove('hidden');
   }
-  function videoError() {
+  /**
+   * The browser reports the same error for "Google refused the download" and
+   * "this computer cannot decode the format". Ask Drive for one byte to tell
+   * them apart. Returns { title, detail }.
+   */
+  async function diagnoseVideo(v) {
+    let res;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 15000);
+    try {
+      res = await fetch(API.source.videoSrc(v), { headers: { Range: 'bytes=0-0' }, signal: ctrl.signal });
+    } catch (_) {
+      // Google's rate-limit page has no CORS headers, so it also ends up here.
+      return {
+        title: 'Google Drive did not send this video',
+        detail: 'Either the connection dropped or Google is temporarily limiting downloads on this network (this can happen when many people watch at once). Wait a while before retrying, or try another network.'
+      };
+    } finally { clearTimeout(timer); }
+    if (res.ok) {
+      ctrl.abort(); // only the status matters, do not download the file
+      const probe = document.createElement('video');
+      const hevc = ['hvc1.1.6.L153.B0', 'hvc1.2.4.L153.B0'].every(c => probe.canPlayType(`video/mp4; codecs="${c}"`));
+      return hevc ? {
+        title: 'The browser could not decode this video',
+        detail: 'Google Drive sent the file correctly, but this computer could not play it. Try closing other tabs and retrying, or use another computer.'
+      } : {
+        title: 'This computer cannot play this video format',
+        detail: 'Google Drive sent the file correctly, but this browser has no HEVC (H.265) support, the format GoPro uses for 4K. Try the latest Chrome or Edge with hardware acceleration turned on, or another computer.'
+      };
+    }
+    let reason = '';
+    try { reason = (await res.json()).error.message; } catch (_) { /* not JSON */ }
+    return {
+      title: res.status === 404 ? 'This video was not found in Google Drive' : 'Google Drive refused this video',
+      detail: `${reason || 'No reason given.'} (code ${res.status})`
+    };
+  }
+
+  async function videoError() {
     if (!S.video) return;
-    const err = video.error;
-    const codes = { 1: 'Loading was aborted.', 2: 'A network error occurred.', 3: 'The video could not be decoded (unsupported codec).', 4: 'The video format or source is not supported.' };
     const v = S.video;
-    showOverlay(el('div', { class: 'ov-msg error' },
+    const failed = video.error;
+    const show = (title, detail) => showOverlay(el('div', { class: 'ov-msg error' },
       el('div', { class: 'ov-ico', html: ICON.alert }),
-      el('b', { text: 'This video could not be played' }),
-      el('span', { class: 'muted', text: (err && codes[err.code]) || 'Unknown error.' }),
-      el('span', { class: 'muted small', text: API.mode.drive
-        ? 'Make sure the file is shared as "Anyone with the link can view". iPhone videos recorded in HEVC may not play in every browser — try Chrome or Edge, or ask your teacher to convert it to MP4 (H.264).'
-        : 'The sample video could not be loaded. Check your internet connection.' }),
+      el('b', { text: title }),
+      el('span', { class: 'muted small', text: detail }),
       el('div', { class: 'row gap' },
         el('button', { class: 'btn sm', text: 'Retry', onclick: () => { const t = video.currentTime; showOverlay(el('div', { class: 'ov-msg' }, el('div', { class: 'spinner' }), 'Loading video…')); video.src = API.source.videoSrc(v); video.load(); video.currentTime = t; } }),
         v.link ? el('a', { class: 'btn sm btn-ghost', href: v.link, target: '_blank', rel: 'noopener', text: 'Open in Google Drive' }) : null)));
+    if (!API.mode.drive) {
+      show('This video could not be played', 'The sample video could not be loaded. Check your internet connection.');
+      return;
+    }
+    show('This video could not be played', 'Checking why…');
+    const d = await diagnoseVideo(v);
+    // ignore the answer if the student moved on or pressed Retry meanwhile
+    if (S.video === v && video.error === failed) show(d.title, d.detail);
   }
 
   /* ------------------------------------------------------------------
@@ -1538,19 +1612,358 @@
   }
 
   /* ------------------------------------------------------------------
+   *  Teacher review (#/review): overview, read-only viewer, Edit
+   * ------------------------------------------------------------------ */
+  const REVIEW_BLOCKED_KEYS = new Set(['s', 'S', '[', 'e', 'E', ']', '0', '1', '2', 'Delete', 'Backspace', 'Enter']);
+  /** True while a teacher is looking at annotations without having pressed Edit. */
+  function ro() { return S.review && !S.editing; }
+  const homeHref = () => (S.review ? '#/review' : '#/');
+  const groupHref = id => `${S.review ? '#/review' : '#'}/g/${encodeURIComponent(id)}`;
+  const videoHref = (gid, vid) => `${groupHref(gid)}/v/${encodeURIComponent(vid)}`;
+  const statusKey = st => {
+    const k = String(st || '').trim().toLowerCase().replace(/\s+/g, '_');
+    return STATUS_LABEL[k] ? k : 'not_started';
+  };
+  function fmtDate(iso) {
+    const d = iso ? new Date(iso) : null;
+    return d && !isNaN(d) ? d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '';
+  }
+  const EDITED_RE = /\s*\(edited by [^)]*\)\s*$/i;
+  /** Keeps the students' name and adds the teacher's: "Ronen & Sivan (edited by Nancy)". */
+  function editedAnnotator() {
+    const orig = ((S.remoteMeta && S.remoteMeta.annotator) || '').replace(EDITED_RE, '').trim();
+    const me = (S.annotator || '').trim();
+    if (!orig) return me;
+    if (!me || me.toLowerCase() === orig.toLowerCase()) return orig;
+    return `${orig} (edited by ${me})`;
+  }
+
+  function applyModeClasses() {
+    document.body.classList.toggle('review-mode', S.review);
+    document.body.classList.toggle('read-only', ro());
+    const badge = $('#reviewBadge');
+    badge.classList.toggle('hidden', !S.review);
+    badge.textContent = S.editing ? 'Review · editing' : 'Review · read-only';
+    badge.className = `badge ${S.editing ? 'warn' : 'review'}${S.review ? '' : ' hidden'}`;
+    $('#editBanner').classList.toggle('hidden', !(S.review && S.editing));
+    $('#editBannerText').textContent = `Editing as ${S.annotator || '—'}. Changes save to the Sheet automatically.`;
+    $('.brand').setAttribute('href', homeHref());
+  }
+
+  /* ---------- teacher code (only its hash is on the site) ---------- */
+  const REVIEW_SALT = 'joint-annotations-review:';
+  async function sha256Hex(text) {
+    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+    return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+  }
+  async function ensureReviewAccess() {
+    const want = String(C.reviewCodeHash || '').trim().toLowerCase();
+    if (!want) {
+      if (!API.mode.drive) return true; // demo mode: open, so it can be tried out
+      await openModal({
+        title: 'Review mode is not set up',
+        body: el('p', { text: 'No teacher code has been configured for this site yet. Add the REVIEW_CODE secret in the GitHub repository settings and deploy again.' }),
+        actions: [{ label: 'OK', kind: 'btn-primary', value: true }]
+      });
+      return false;
+    }
+    if (LS.get('ja:reviewKey', '') === want) return true;
+    const input = el('input', { class: 'input', type: 'password', autocomplete: 'off', placeholder: 'Teacher code' });
+    const err = el('div', { class: 'form-err' });
+    let typed = { value: null, hash: '' };
+    input.addEventListener('input', () => {
+      const v = input.value.trim();
+      err.textContent = '';
+      sha256Hex(REVIEW_SALT + v).then(h => { if (input.value.trim() === v) typed = { value: v, hash: h }; });
+    });
+    const ok = await openModal({
+      title: 'Teacher review',
+      body: el('div', {},
+        el('p', { class: 'muted', text: 'Review mode is for teachers and lab members. Enter the teacher code to continue.' }),
+        el('label', { class: 'field' }, el('span', { class: 'f-label', text: 'Code' }), input), err),
+      actions: [
+        { label: 'Cancel', kind: 'btn-ghost', value: false },
+        {
+          label: 'Unlock', kind: 'btn-primary', submit: true,
+          fn: () => {
+            if (typed.value !== input.value.trim()) { err.textContent = 'One moment… press Unlock again.'; return false; }
+            if (typed.hash !== want) { err.textContent = 'That code is not right.'; input.select(); return false; }
+            return true;
+          }
+        }]
+    });
+    if (ok !== true) return false;
+    LS.set('ja:reviewKey', want);
+    return true;
+  }
+
+  async function setReviewMode(on) {
+    if (S.dirty) await saveNow({ quiet: true });
+    clearTimeout(S.autosaveTimer);
+    video.pause();
+    if (S.video) clearPlayer();
+    S.review = on;
+    S.editing = false;
+    S.group = null;
+    S.videos = [];
+    S.selectedId = null;
+    applyModeClasses();
+  }
+
+  async function startEdit() {
+    if (!S.video || S.loading) return;
+    if (S.loadFailed) return toast('The saved annotations did not load, so they cannot be edited. Retry first.', 'warn');
+    const who = ((S.remoteMeta && S.remoteMeta.annotator) || '').replace(EDITED_RE, '') || 'the students';
+    const ok = await confirmDialog('Edit these annotations?',
+      `You are about to change ${who}'s annotations for ${S.video.name}. Every change is saved to the Google Sheet automatically, and the Annotator column will show your name next to theirs.`,
+      'Start editing');
+    if (!ok) return;
+    if (!S.annotator) await askName();
+    if (!S.annotator) return;
+    S.editing = true;
+    S.curId = undefined;
+    renderNowLabel(null);
+    applyModeClasses();
+    renderAll();
+  }
+  async function stopEdit() {
+    if (S.dirty && !(await saveNow({ force: true }))) return;
+    S.editing = false;
+    S.curId = undefined;
+    applyModeClasses();
+    renderAll();
+    renderVideoList();
+  }
+
+  /** Action whose [start, end) contains t; the latest-starting one if several. */
+  function currentAction(t) {
+    let cur = null;
+    for (const a of S.actions) {
+      if (a.end != null && a.start <= t + 1e-4 && t < a.end && (!cur || a.start >= cur.start)) cur = a;
+    }
+    return cur;
+  }
+  /** Review mode: highlight the action on screen; while playing, the side panel follows it. */
+  function followPlayhead(t) {
+    const cur = currentAction(t);
+    const id = cur ? cur.uid : null;
+    if (id === S.curId) return;
+    S.curId = id;
+    // while playing (or when nothing is chosen) the panel follows the video
+    if (cur && (!video.paused || !findA(S.selectedId))) S.selectedId = cur.uid;
+    renderNowLabel(cur);
+    renderActions();
+    renderEditor();
+    renderSegments();
+  }
+  function renderNowLabel(a) {
+    const n = $('#nowLabel');
+    if (!ro() || !a) { n.classList.add('hidden'); return; }
+    n.innerHTML = '';
+    n.append(el('span', { class: 'color-dot', style: `background:${colorFor(a.action)}` }),
+      el('b', { text: `#${indexOf(a.uid) + 1} ${a.action || 'Untitled'}` }),
+      el('span', { text: [a.tool, a.component, a.hands != null ? handsLabel(a.hands) : ''].filter(Boolean).join(' · ') }));
+    n.classList.remove('hidden');
+  }
+
+  function renderReview() {
+    const box = $('#reviewPanel');
+    box.innerHTML = '';
+    if (!S.video) return;
+    if (S.loading) {
+      box.append(el('div', { class: 'empty-state' }, el('div', { class: 'spinner' }), 'Loading annotations…'));
+      return;
+    }
+    const s = sorted();
+    const meta = S.remoteMeta || {};
+    const annotated = s.reduce((sum, a) => sum + (a.end != null ? a.end - a.start : 0), 0);
+    const row = (k, v) => el('div', { class: 'rv-row' }, el('span', { class: 'rv-k', text: k }), el('span', { class: 'rv-v', text: v }));
+    box.append(el('div', { class: 'rv-meta' },
+      el('div', { class: 'rv-meta-head' },
+        el('span', { class: `status-pill ${S.status}`, text: STATUS_LABEL[S.status] || S.status }),
+        el('div', { class: 'spacer' }),
+        el('button', { type: 'button', class: 'btn sm', html: ICON.pencil + '<span>Edit</span>', title: 'Change these annotations (saved to the Sheet)', onclick: startEdit })),
+      row('Annotated by', meta.annotator || '—'),
+      row('Last saved', fmtDate(meta.updatedAt) || '—'),
+      row('Actions', s.length ? `${s.length} · ${fmtDur(annotated)} annotated` : 'none')));
+    const a = selected();
+    if (!a) {
+      box.append(el('div', { class: 'rv-empty muted', text: s.length
+        ? 'Play the video or click an action to see its details. While the video plays, this panel follows the action on screen.'
+        : 'No annotations have been saved for this video yet.' }));
+      return;
+    }
+    const goTo = t => { video.pause(); S.segPlay = null; seek(t + 0.0001); };
+    const field = (k, v, sub, onClick) => el(onClick ? 'button' : 'div', {
+      class: `rv-field${onClick ? ' click' : ''}`, type: onClick ? 'button' : null,
+      title: onClick ? `Jump the video to the ${k.toLowerCase()}` : null, onclick: onClick || null
+    },
+      el('span', { class: 'rv-k', text: k }),
+      el('span', { class: `rv-v${/^(Start|End|Duration)$/.test(k) ? ' mono' : ''}`, text: v || '—' }),
+      sub ? el('span', { class: 'rv-sub mono', text: sub }) : null);
+    const iss = issuesFor(a);
+    const live = a.uid === S.curId;
+    box.append(el('div', { class: `rv-card${live ? ' live' : ''}` },
+      el('div', { class: 'editor-head' },
+        el('span', { class: 'color-dot', style: `background:${colorFor(a.action)}` }),
+        el('h3', { text: `#${indexOf(a.uid) + 1} ${a.action || 'Untitled action'}` }),
+        live ? el('span', { class: 'rv-live', text: 'on screen' }) : null,
+        el('div', { class: 'spacer' }),
+        el('button', { type: 'button', class: 'icon-btn sm', title: 'Play this action (P)', html: ICON.playSeg, onclick: () => playSegment(a.uid) })),
+      el('div', { class: 'rv-grid' },
+        field('Verb', a.action),
+        field('Hands', a.hands != null ? handsLabel(a.hands) : ''),
+        field('Tool', a.tool),
+        field('Component', a.component),
+        field('Start', fmtTime(a.start), `frame ${frameOf(a.start)}`, () => goTo(a.start)),
+        field('End', a.end != null ? fmtTime(a.end) : '', a.end != null ? `frame ${frameOf(a.end)}` : '', a.end != null ? () => goTo(a.end) : null),
+        field('Duration', a.end != null ? fmtDur(a.end - a.start) : '')),
+      a.notes ? el('div', { class: 'rv-notes' }, el('span', { class: 'rv-k', text: 'Notes' }), el('p', { text: a.notes })) : null,
+      iss.length ? el('div', { class: 'act-issues', text: `Missing: ${iss.join(', ')}` }) : null));
+  }
+
+  /* ---------- overview of all groups and videos ---------- */
+  let ovFilter = 'all';
+  let ovQuery = '';
+  function bindOverview() {
+    const f = $('#ovFilter');
+    [['all', 'All'], ['complete', 'Complete'], ['in_progress', 'In progress'], ['not_started', 'Not started']].forEach(([k, label]) => {
+      f.append(el('button', {
+        type: 'button', class: k === ovFilter ? 'on' : '', dataset: { k }, text: label,
+        onclick: () => {
+          ovFilter = k;
+          $$('#ovFilter button').forEach(b => b.classList.toggle('on', b.dataset.k === k));
+          renderOverview();
+        }
+      }));
+    });
+    $('#ovSearch').addEventListener('input', e => { ovQuery = e.target.value; renderOverview(); });
+    $('#ovRefresh').addEventListener('click', () => showOverview(true));
+    $('#btnDoneEdit').addEventListener('click', stopEdit);
+    $('#ovLock').addEventListener('click', () => {
+      LS.del('ja:reviewKey');
+      location.hash = '#/';
+      toast('Review mode locked on this computer.');
+    });
+    video.addEventListener('play', () => { S.curId = undefined; });
+  }
+
+  async function showOverview(refresh = false) {
+    switchView('overview');
+    S.group = null;
+    renderCrumbs();
+    document.title = `Overview · ${C.title || 'Joint Annotations'}`;
+    const body = $('#ovBody');
+    if (refresh) { S.groups = null; S.videoCache = {}; S.videoLists = {}; }
+    if (!S.groups) {
+      body.innerHTML = '';
+      body.append(el('div', { class: 'empty-state' }, el('div', { class: 'spinner' }), 'Loading groups…'));
+      try { await ensureGroups(); } catch (e) {
+        body.innerHTML = '';
+        body.append(el('div', { class: 'error-card' }, el('h3', { text: 'Could not load the group folders' }),
+          el('p', { class: 'muted', text: e.message }),
+          el('button', { class: 'btn btn-primary', text: 'Try again', onclick: () => showOverview(true) })));
+        return;
+      }
+    }
+    renderOverview();
+    try { Object.assign(S.statuses, await API.store.statuses()); } catch (e) {
+      toast('Could not load the annotation status from the Sheet: ' + e.message, 'error');
+    }
+    renderOverview();
+    const queue = S.groups.filter(g => !S.videoLists[g.id]);
+    const worker = async () => {
+      while (queue.length) {
+        const g = queue.shift();
+        try { await getVideos(g); } catch (_) { /* shown in the group row */ }
+        if (document.body.dataset.view === 'overview') renderOverview();
+      }
+    };
+    await Promise.all([worker(), worker(), worker(), worker()]);
+  }
+
+  function renderOverview() {
+    const groups = S.groups || [];
+    const q = ovQuery.trim().toLowerCase();
+    const tot = { videos: 0, complete: 0, in_progress: 0, not_started: 0, actions: 0, pending: 0 };
+    const body = $('#ovBody');
+    body.innerHTML = '';
+    for (const g of groups) {
+      const videos = S.videoLists[g.id];
+      if (!videos) {
+        tot.pending++;
+        if (!q && ovFilter === 'all') {
+          body.append(el('div', { class: 'ov-group ov-pending' },
+            el('div', { class: 'ov-sum' }, el('span', { class: 'ov-gname', text: g.name }), el('span', { class: 'muted small', text: 'Loading videos…' }))));
+        }
+        continue;
+      }
+      const rows = videos.map((v, i) => {
+        const st = S.statuses[v.id] || {};
+        return { v, i, st, key: statusKey(st.status), count: Number(st.count) || 0 };
+      });
+      let gActions = 0;
+      rows.forEach(r => { tot.videos++; tot[r.key]++; tot.actions += r.count; gActions += r.count; });
+      const done = rows.filter(r => r.key === 'complete').length;
+      const shown = rows.filter(r => (ovFilter === 'all' || r.key === ovFilter) &&
+        (!q || [g.name, g.folderName, r.v.name, r.v.sub, r.st.annotator].join(' ').toLowerCase().includes(q)));
+      if (!shown.length && (q || ovFilter !== 'all')) continue;
+      const details = el('details', { class: 'ov-group', open: !S.ovCollapsed.has(g.id) },
+        el('summary', { class: 'ov-sum' },
+          el('span', { class: 'ov-gname', text: g.name }),
+          el('span', { class: 'muted small', text: `${done} / ${videos.length} complete · ${gActions} action${gActions === 1 ? '' : 's'}` }),
+          el('div', { class: 'progress ov-prog' }, el('div', { class: 'progress-bar', style: `width:${videos.length ? (done / videos.length) * 100 : 0}%` })),
+          el('a', { class: 'btn sm btn-ghost', href: groupHref(g.id), text: 'Review group →', onclick: e => e.stopPropagation() })),
+        shown.length ? el('table', { class: 'ov-table' },
+          el('thead', {}, el('tr', {}, ['#', 'Video', 'Length', 'Status', 'Annotated by', 'Actions', 'Last saved'].map(h => el('th', { text: h })))),
+          el('tbody', {}, shown.map(r => el('tr', { class: 'ov-row', onclick: () => { location.hash = videoHref(g.id, r.v.id); } },
+            el('td', { class: 'mono muted', text: r.i + 1 }),
+            el('td', {}, el('a', { href: videoHref(g.id, r.v.id), text: r.v.name, onclick: e => e.stopPropagation() }),
+              r.v.sub ? el('span', { class: 'muted small', text: ` ${r.v.sub}` }) : null),
+            el('td', { class: 'mono', text: r.v.duration ? fmtDur(r.v.duration) : '—' }),
+            el('td', {}, el('span', { class: `status-pill ${r.key}`, text: STATUS_LABEL[r.key] })),
+            el('td', { text: r.st.annotator || '—' }),
+            el('td', { class: 'mono', text: r.count || '—' }),
+            el('td', { class: 'muted', text: fmtDate(r.st.updatedAt) || '—' })))))
+          : el('div', { class: 'empty-state', text: 'This folder has no videos yet.' }));
+      details.addEventListener('toggle', () => { if (details.open) S.ovCollapsed.delete(g.id); else S.ovCollapsed.add(g.id); });
+      body.append(details);
+    }
+    if (!body.children.length) body.append(el('div', { class: 'empty-state', text: groups.length ? 'Nothing matches your search or filter.' : 'No group folders found.' }));
+    const tile = (n, label, cls = '') => el('div', { class: `ov-tile ${cls}` }, el('b', { text: String(n) }), el('span', { text: label }));
+    const st = $('#ovStats');
+    st.innerHTML = '';
+    st.append(tile(groups.length, 'Groups'),
+      tile(tot.videos + (tot.pending ? '…' : ''), 'Videos'),
+      tile(tot.complete, 'Complete', 'ok'),
+      tile(tot.in_progress, 'In progress', 'warn'),
+      tile(tot.not_started, 'Not started'),
+      tile(tot.actions, 'Actions annotated'));
+  }
+
+  /* ------------------------------------------------------------------
    *  Routing
    * ------------------------------------------------------------------ */
   function parseHash() {
-    const m = location.hash.match(/^#\/g\/([^/]+)(?:\/v\/([^/]+))?/);
-    return m ? { g: decodeURIComponent(m[1]), v: m[2] ? decodeURIComponent(m[2]) : null } : {};
+    const h = location.hash;
+    const review = /^#\/review(\/|$)/.test(h);
+    const rest = review ? '#' + h.slice('#/review'.length) : h;
+    const m = rest.match(/^#\/g\/([^/]+)(?:\/v\/([^/]+))?/);
+    return { review, g: m ? decodeURIComponent(m[1]) : null, v: m && m[2] ? decodeURIComponent(m[2]) : null };
   }
   async function route() {
-    const { g, v } = parseHash();
+    const { review, g, v } = parseHash();
+    if (review && !S.review && !(await ensureReviewAccess())) {
+      history.replaceState(null, '', '#/');
+      return route();
+    }
+    if (review !== S.review) await setReviewMode(review);
+    if (!review && !S.annotator) await askName(true);
     if (!g) {
       if (S.dirty) await saveNow({ quiet: true });
       video.pause();
       if (S.video) clearPlayer();
-      showGroups();
+      if (review) showOverview(); else showGroups();
     } else {
       openGroup(g, v);
     }
@@ -1759,6 +2172,7 @@
       if (modalOpen) return;
       if (k === '?' && !isTyping(e.target)) { e.preventDefault(); showHelp(); return; }
       if (document.body.dataset.view !== 'annotate' || !S.video) return;
+      if (ro() && (mod || isTyping(e.target) || REVIEW_BLOCKED_KEYS.has(k))) return;
       if (mod && k.toLowerCase() === 's') { e.preventDefault(); $('#btnSave').click(); return; }
       if (isTyping(e.target)) {
         if (e.altKey && ['0', '1', '2'].includes(k)) { e.preventDefault(); updateSelected(a => { a.hands = Number(k); }); }
@@ -1857,7 +2271,7 @@
       ['actions', 'tools', 'components'].forEach(k => { if (Array.isArray(v[k]) && v[k].length) S.vocab[k] = v[k]; });
     }).catch(err => console.warn('vocabulary', err));
 
-    if (!S.annotator) await askName(true);
+    bindOverview();
     route();
     if (!LS.get('ja:helpSeen', false)) {
       LS.set('ja:helpSeen', true);

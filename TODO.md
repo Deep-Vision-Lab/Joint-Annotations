@@ -27,6 +27,7 @@ The site already runs as is. In **demo mode** it shows sample videos and keeps a
   - Execute as: **Me**
   - Who has access: **Anyone**
 - [ ] Copy the **Web app URL** (ends with `/exec`) into `js/secrets.js` → `appsScriptUrl` and the GitHub secret `APPS_SCRIPT_URL`.
+- [ ] **Teacher review code:** add the GitHub secret `REVIEW_CODE` (in every repo that deploys the site) with the code teachers type to open `#/review`. Only its hash is published. Change it any time by editing the secret and redeploying.
 - [ ] *(Optional)* Pick a secret word and put it in **both** `CONFIG.SHARED_TOKEN` in `Code.gs` **and** `sharedToken` in `js/secrets.js` / the GitHub secret `SHARED_TOKEN`. This blocks casual spam.
 - [ ] Confirm the sheet columns. The current layout is below and can be changed in `ANN_HEADERS` in `Code.gs`. Columns are matched **by header name**, so you can reorder them or add your own columns freely.
 

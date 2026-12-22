@@ -35,6 +35,8 @@ window.APP_CONFIG = {
   appsScriptUrl: '',   // set in js/secrets.js (git-ignored) or GitHub secrets
   // Optional shared secret. Must match SHARED_TOKEN in apps-script/Code.gs.
   sharedToken: '',   // set in js/secrets.js (git-ignored) or GitHub secrets
+  // SHA-256 of 'joint-annotations-review:' + teacher code. Built from the GitHub secret REVIEW_CODE on deploy.
+  reviewCodeHash: '',
 
   // ---------------------------------------------------------------
   // ANNOTATION BEHAVIOUR
